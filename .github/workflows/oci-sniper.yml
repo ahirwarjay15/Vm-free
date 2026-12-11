@@ -7,8 +7,9 @@ name: OCI A1 Sniper
 
 on:
   schedule:
-    # Every 15 min. GitHub cron is best-effort and can start a few minutes late.
-    - cron: "*/15 * * * *"
+    # Every 10 min. Keep each retry window shorter to avoid overlapping scheduled runs.
+    # GitHub cron is best-effort and can start a few minutes late.
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -58,7 +59,8 @@ jobs:
           SHAPE_CONFIGS: ${{ vars.SHAPE_CONFIGS }}
           BOOT_VOLUME_GB: ${{ vars.BOOT_VOLUME_GB }}
           DISPLAY_NAME: ${{ vars.DISPLAY_NAME }}
-          RUN_MINUTES: ${{ vars.RUN_MINUTES }}
+          # One run retries for 8 minutes; the next scheduled run starts on the 10-minute cadence.
+          RUN_MINUTES: "8"
           RETRY_INTERVAL_SECONDS: ${{ vars.RETRY_INTERVAL_SECONDS }}
         run: python oracle_sniper.py
 
