@@ -7,7 +7,7 @@ name: OCI A1 Sniper
 
 on:
   schedule:
-    # Every 10 min. Keep each retry window shorter to avoid overlapping scheduled runs.
+    # Every 10 min for capacity checks; HTTP 429 waits follow Oracle Retry-After.
     # GitHub cron is best-effort and can start a few minutes late.
     - cron: "*/10 * * * *"
   workflow_dispatch:
