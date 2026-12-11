@@ -116,12 +116,15 @@ IMAGE_OCID = env("OCI_IMAGE_OCID")                    # auto-detected if empty
 AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN")  # auto-detected if empty
 
 SHAPE = env("SHAPE", "VM.Standard.A1.Flex")
-# Tried in order on every attempt: biggest free size first, then smaller ones.
 SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12"))
-# Fixed shapes (e.g. VM.Standard.E2.1.Micro) take no size; try them once per attempt.
 IS_FLEX = SHAPE.endswith(".Flex")
-if not IS_FLEX:
-    SHAPE_CONFIGS = [(0, 0)]
+
+# This fork is intentionally locked to the requested 2 OCPU / 12 GB A1 shape.
+# Fail safely rather than silently trying a smaller or different VM.
+if SHAPE != "VM.Standard.A1.Flex":
+    fail("SHAPE must be VM.Standard.A1.Flex for this 12 GB-only setup.")
+if SHAPE_CONFIGS != [(2.0, 12.0)]:
+    fail("SHAPE_CONFIGS must be exactly '2:12'; smaller fallback sizes are disabled.")
 BOOT_VOLUME_GB = int(env("BOOT_VOLUME_GB", "100"))
 DISPLAY_NAME = env("DISPLAY_NAME", "free-arm-server")
 OS_NAME = env("OS_NAME", "Canonical Ubuntu")
