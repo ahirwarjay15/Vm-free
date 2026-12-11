@@ -333,23 +333,30 @@ def run():
             try:
                 inst = compute.launch_instance(details, retry_strategy=NO_RETRY).data
             except oci.exceptions.ServiceError as err:
-                if is_capacity_error(err):
-                    log(f"#{attempt} {size}: out of capacity; next scheduled attempt is in 10 minutes.")
-                    return
+                # Rate limiting takes priority over capacity wording in the error message.
                 if err.status == 429:
                     retry_after = retry_after_seconds(err)
                     if retry_after is None:
-                        log(f"#{attempt} rate limited (429), but Oracle did not provide a usable Retry-After header. Ending this run; the next scheduled attempt is in 10 minutes.")
+                        log(
+                            f"#{attempt} Oracle rate limit (429), but no valid Retry-After "
+                            "was supplied. Ending this run without disabling the workflow; "
+                            "the next scheduled check is in 10 minutes."
+                        )
                         return
-                    log(f"#{attempt} rate limited (429). Oracle Retry-After is {retry_after} seconds; waiting exactly that long.")
-                    break
-                if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
-                    log(f"#{attempt} {size}: service limit exceeded")
-                    send_email(
-                        "OCI sniper stopped: limit exceeded",
-                        f"The requested 2 OCPU / 12 GB A1 instance was refused with a limit error:\n{err.message}\n\nCheck your existing OCI compute usage and A1 quota.",
+                    log(
+                        f"#{attempt} Oracle rate limit (429). Waiting exactly "
+                        f"{retry_after} seconds as requested by Oracle."
                     )
-                    set_github_output("done", "true")
+                    break
+                if is_capacity_error(err):
+                    log(f"#{attempt} {size}: out of capacity; workflow remains enabled; next scheduled attempt is in 10 minutes.")
+                    return
+                if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
+                    log(
+                        f"#{attempt} {size}: Oracle reported a service/quota limit "
+                        "without an HTTP 429 Retry-After value. Keeping the workflow enabled; "
+                        "the next scheduled check is in 10 minutes."
+                    )
                     return
                 raise
 
