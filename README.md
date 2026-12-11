@@ -4,9 +4,10 @@ Oracle Cloud's **Always Free ARM instance** (`VM.Standard.A1.Flex`, up to 2 OCPU
 is often unavailable in popular regions such as Mumbai, Hyderabad, Frankfurt or Ashburn,
 failing with **"Out of host capacity"**.
 
-This project runs on **GitHub Actions** every 10 minutes. Each run retries for up to 8 minutes
-(about once a minute, with a longer backoff for HTTP 429). As soon as Oracle has capacity it
-creates the instance and **emails you** the details. After success the workflow **disables itself**.
+This project checks for capacity on **GitHub Actions** every 10 minutes. A normal out-of-capacity
+response ends that run, so the next check happens on the next scheduled interval. For HTTP 429,
+the script waits for Oracle's `Retry-After` value and then retries. On success it **emails you**
+the details and **disables the workflow**.
 
 - Free: GitHub Actions minutes are unlimited for public repositories
 - No PC or server has to stay on
@@ -19,8 +20,9 @@ creates the instance and **emails you** the details. After success the workflow 
 1. Checks whether an instance with the same name already exists (if so, it stops).
 2. Auto-detects the availability domain, a public subnet and the latest Ubuntu 24.04 ARM image.
 3. Tries only the configured A1.Flex size; the default is `2 OCPU/12 GB`.
-4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x longer.
-   Each scheduled run has an 8-minute retry window; another scheduled run is configured every 10 minutes.
+4. On "out of capacity", this run ends and GitHub tries again on the next 10-minute schedule.
+   On `429 TooManyRequests`, it waits exactly as long as Oracle specifies in the `Retry-After`
+   response header, then retries (no fixed 3x backoff).
 5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by email
    only**, and disables the workflow.
 
@@ -84,8 +86,6 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 | `SHAPE_CONFIGS` | `2:12` | must be exactly `2:12`; smaller fallback sizes are rejected |
 | `BOOT_VOLUME_GB` | `100` | boot disk size (Always Free total is 200 GB) |
 | `DISPLAY_NAME` | `free-arm-server` | instance name |
-| `RUN_MINUTES` | `8` | retry window for each run; keep it shorter than the 10-minute schedule to avoid overlap |
-| `RETRY_INTERVAL_SECONDS` | `60` | delay between attempts (don't go lower) |
 
 ### 7. Run it
 **Actions → OCI A1 Sniper → Run workflow.** The log looks like this:
@@ -94,7 +94,7 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 [10:01:13] Region ap-mumbai-1 | VM.Standard.A1.Flex | trying: 2 OCPU/12 GB
 [10:01:14] #1 2 OCPU/12 GB: out of capacity
 ```
-After that GitHub Actions schedules another run every 10 minutes (cron is best-effort). When you get the email, connect with:
+After an out-of-capacity result, GitHub Actions schedules another check every 10 minutes (cron is best-effort). After a 429, the script waits for Oracle's `Retry-After` value before retrying. When you get the email, connect with:
 ```bash
 ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 ```
