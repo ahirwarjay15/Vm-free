@@ -17,6 +17,8 @@ import re
 import smtplib
 import sys
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from email.message import EmailMessage
 
 import oci
@@ -130,9 +132,6 @@ DISPLAY_NAME = env("DISPLAY_NAME", "free-arm-server")
 OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
-RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
-RUN_MINUTES = float(env("RUN_MINUTES", "8"))  # one scheduled run stays within the 10-minute cadence
-
 SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(env("SMTP_PORT", "465"))
 SMTP_USER = env("SMTP_USER")
@@ -180,6 +179,23 @@ def send_email(subject, body):
 def is_capacity_error(err):
     return "capacity" in f"{err.code} {err.message}".lower()
 
+
+def retry_after_seconds(err):
+    """Return Oracle's Retry-After value (seconds or HTTP date), or None."""
+    headers = getattr(err, "headers", None) or {}
+    raw = next((v for k, v in headers.items() if str(k).lower() == "retry-after"), None)
+    if raw is None:
+        return None
+    try:
+        return max(0, int(float(raw)))
+    except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(str(raw))
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return max(0, int((retry_at - datetime.now(timezone.utc)).total_seconds()))
+        except (TypeError, ValueError, OverflowError):
+            return None
 
 def find_existing_instance(compute):
     instances = oci.pagination.list_call_get_all_results(
@@ -291,12 +307,10 @@ def run():
     sizes = ", ".join(f"{o:g} OCPU/{m:g} GB" for o, m in SHAPE_CONFIGS) if IS_FLEX else "fixed size"
     log(f"Region {OCI_CONFIG['region']} | {SHAPE} | trying: {sizes}")
 
-    deadline = time.time() + RUN_MINUTES * 60
     attempt = 0
     while True:
         attempt += 1
-        wait = RETRY_INTERVAL
-        limit_hits = 0
+        retry_after = None
 
         for ocpus, mem in SHAPE_CONFIGS:
             size = f"{ocpus:g} OCPU/{mem:g} GB" if IS_FLEX else "fixed size"
@@ -320,34 +334,31 @@ def run():
                 inst = compute.launch_instance(details, retry_strategy=NO_RETRY).data
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
-                    log(f"#{attempt} {size}: out of capacity")
-                    time.sleep(3)
-                    continue
+                    log(f"#{attempt} {size}: out of capacity; next scheduled attempt is in 10 minutes.")
+                    return
                 if err.status == 429:
-                    log(f"#{attempt} rate limited (429) - backing off")
-                    wait = RETRY_INTERVAL * 3
+                    retry_after = retry_after_seconds(err)
+                    if retry_after is None:
+                        log(f"#{attempt} rate limited (429), but Oracle did not provide a usable Retry-After header. Ending this run; the next scheduled attempt is in 10 minutes.")
+                        return
+                    log(f"#{attempt} rate limited (429). Oracle Retry-After is {retry_after} seconds; waiting exactly that long.")
                     break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
-                    # Quota partly used elsewhere? A smaller size may still fit.
                     log(f"#{attempt} {size}: service limit exceeded")
-                    limit_hits += 1
-                    if limit_hits == len(SHAPE_CONFIGS):
-                        send_email(
-                            "OCI sniper stopped: limit exceeded",
-                            f"Every size was refused with a limit error:\n{err.message}\n\n"
-                            "You probably already use your free A1 quota on another instance.",
-                        )
-                        set_github_output("done", "true")
-                        return
-                    continue
+                    send_email(
+                        "OCI sniper stopped: limit exceeded",
+                        f"The requested 2 OCPU / 12 GB A1 instance was refused with a limit error:\n{err.message}\n\nCheck your existing OCI compute usage and A1 quota.",
+                    )
+                    set_github_output("done", "true")
+                    return
                 raise
 
             mask(inst.id)
             log(f"Launch accepted with {size}! Waiting for RUNNING...")
             state = wait_until_running(compute, inst.id)
             if state in ("TERMINATED", "TERMINATING"):
-                log(f"Instance went to {state} (capacity reclaimed). Retrying.")
-                continue
+                log(f"Instance went to {state} (capacity reclaimed). Next scheduled run will check again.")
+                return
 
             ip = public_ip_of(compute, network, inst.id)
             mask(ip)
@@ -369,10 +380,11 @@ def run():
             set_github_output("done", "true")
             return
 
-        if time.time() + wait > deadline:
-            log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
-            return
-        time.sleep(wait)
+        if retry_after is not None:
+            time.sleep(retry_after)
+            log("Oracle Retry-After wait completed; starting a fresh 12 GB launch attempt.")
+            continue
+
 
 
 def main():
