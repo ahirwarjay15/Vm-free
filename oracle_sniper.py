@@ -80,7 +80,7 @@ def env(name, default=None, required=False):
 
 
 def parse_shapes(raw):
-    """'2:12,1:6' -> [(2.0, 12.0), (1.0, 6.0)]"""
+    """'2:12' -> [(2.0, 12.0)]"""
     shapes = []
     try:
         for part in raw.split(","):
@@ -88,7 +88,7 @@ def parse_shapes(raw):
                 ocpus, mem = part.strip().split(":")
                 shapes.append((float(ocpus), float(mem)))
     except ValueError:
-        fail("SHAPE_CONFIGS must look like '2:12,1:6'")
+        fail("SHAPE_CONFIGS must be comma-separated OCPU:RAM pairs, e.g. '2:12'")
     if not shapes:
         fail("SHAPE_CONFIGS is empty")
     return shapes
