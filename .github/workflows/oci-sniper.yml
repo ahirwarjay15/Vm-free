@@ -23,7 +23,8 @@ concurrency:
 jobs:
   snipe:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Allow Oracle's Retry-After delay to elapse before retrying a 429 response.
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,9 +60,6 @@ jobs:
           SHAPE_CONFIGS: ${{ vars.SHAPE_CONFIGS }}
           BOOT_VOLUME_GB: ${{ vars.BOOT_VOLUME_GB }}
           DISPLAY_NAME: ${{ vars.DISPLAY_NAME }}
-          # One run retries for 8 minutes; the next scheduled run starts on the 10-minute cadence.
-          RUN_MINUTES: "8"
-          RETRY_INTERVAL_SECONDS: ${{ vars.RETRY_INTERVAL_SECONDS }}
         run: python oracle_sniper.py
 
       - name: Disable this workflow (instance obtained)
