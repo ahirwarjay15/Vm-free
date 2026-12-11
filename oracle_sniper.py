@@ -139,6 +139,7 @@ SMTP_PASS = env("SMTP_PASS")
 EMAIL_TO = env("EMAIL_TO", SMTP_USER)
 
 NO_RETRY = oci.retry.NoneRetryStrategy()
+RETRY_INTERVAL_SECONDS = max(15, int(env("RETRY_INTERVAL_SECONDS", "60")))
 
 # --------------------------------------------------------------------------- #
 # Helpers
@@ -337,27 +338,27 @@ def run():
                 if err.status == 429:
                     retry_after = retry_after_seconds(err)
                     if retry_after is None:
+                        retry_after = RETRY_INTERVAL_SECONDS
                         log(
-                            f"#{attempt} Oracle rate limit (429), but no valid Retry-After "
-                            "was supplied. Ending this run without disabling the workflow; "
-                            "the next scheduled check is in 10 minutes."
+                            f"#{attempt} Oracle rate limit (429) without a valid Retry-After. "
+                            f"Waiting {retry_after} seconds, then retrying in this same run."
                         )
-                        return
                     log(
                         f"#{attempt} Oracle rate limit (429). Waiting exactly "
                         f"{retry_after} seconds as requested by Oracle."
                     )
                     break
                 if is_capacity_error(err):
-                    log(f"#{attempt} {size}: out of capacity; workflow remains enabled; next scheduled attempt is in 10 minutes.")
-                    return
+                    retry_after = RETRY_INTERVAL_SECONDS
+                    log(f"#{attempt} {size}: out of capacity. Waiting {retry_after} seconds, then retrying in this same run.")
+                    break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
+                    retry_after = RETRY_INTERVAL_SECONDS
                     log(
-                        f"#{attempt} {size}: Oracle reported a service/quota limit "
-                        "without an HTTP 429 Retry-After value. Keeping the workflow enabled; "
-                        "the next scheduled check is in 10 minutes."
+                        f"#{attempt} {size}: Oracle reported a service/quota limit. "
+                        f"Waiting {retry_after} seconds, then retrying in this same run."
                     )
-                    return
+                    break
                 raise
 
             mask(inst.id)
@@ -389,7 +390,7 @@ def run():
 
         if retry_after is not None:
             time.sleep(retry_after)
-            log("Oracle Retry-After wait completed; starting a fresh 12 GB launch attempt.")
+            log("Wait completed; starting a fresh 12 GB launch attempt in this same workflow run.")
             continue
 
 
