@@ -4,9 +4,9 @@ Oracle Cloud's **Always Free ARM instance** (`VM.Standard.A1.Flex`, up to 2 OCPU
 is often unavailable in popular regions such as Mumbai, Hyderabad, Frankfurt or Ashburn,
 failing with **"Out of host capacity"**.
 
-This project runs on **GitHub Actions** every 15 minutes, retries the launch about once a
-minute, and as soon as Oracle has capacity it creates the instance and **emails you** the
-details. After success the workflow **disables itself**.
+This project runs on **GitHub Actions** every 10 minutes. Each run retries for up to 8 minutes
+(about once a minute, with a longer backoff for HTTP 429). As soon as Oracle has capacity it
+creates the instance and **emails you** the details. After success the workflow **disables itself**.
 
 - Free: GitHub Actions minutes are unlimited for public repositories
 - No PC or server has to stay on
@@ -20,6 +20,7 @@ details. After success the workflow **disables itself**.
 2. Auto-detects the availability domain, a public subnet and the latest Ubuntu 24.04 ARM image.
 3. Tries the configured sizes in order, by default `2 OCPU/12 GB` → `1/6`.
 4. On "out of capacity" it waits 60 s and retries; on `429 TooManyRequests` it backs off 3x longer.
+   Each scheduled run has an 8-minute retry window; another scheduled run is configured every 10 minutes.
 5. On success it waits until the instance is `RUNNING`, sends the public IP and OCID **by email
    only**, and disables the workflow.
 
@@ -83,7 +84,7 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 | `SHAPE_CONFIGS` | `2:12,1:6` | `OCPU:RAM_GB` sizes, tried in order (Flex shapes only) |
 | `BOOT_VOLUME_GB` | `100` | boot disk size (Always Free total is 200 GB) |
 | `DISPLAY_NAME` | `free-arm-server` | instance name |
-| `RUN_MINUTES` | `25` | how long one run keeps retrying (keep below the workflow `timeout-minutes: 35`) |
+| `RUN_MINUTES` | `8` | retry window for each run; keep it shorter than the 10-minute schedule to avoid overlap |
 | `RETRY_INTERVAL_SECONDS` | `60` | delay between attempts (don't go lower) |
 
 ### 7. Run it
@@ -93,7 +94,7 @@ Optional **Variables** (same page, *Variables* tab). These are not secret and ar
 [10:01:13] Region ap-mumbai-1 | VM.Standard.A1.Flex | trying: 2 OCPU/12 GB, 1 OCPU/6 GB
 [10:01:14] #1 2 OCPU/12 GB: out of capacity
 ```
-After that the schedule keeps it running. When you get the email, connect with:
+After that GitHub Actions schedules another run every 10 minutes (cron is best-effort). When you get the email, connect with:
 ```bash
 ssh -i oci_ssh ubuntu@<PUBLIC_IP>
 ```
