@@ -16,6 +16,7 @@ import os
 import re
 import smtplib
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -140,6 +141,7 @@ EMAIL_TO = env("EMAIL_TO", SMTP_USER)
 
 NO_RETRY = oci.retry.NoneRetryStrategy()
 RETRY_INTERVAL_SECONDS = max(15, int(env("RETRY_INTERVAL_SECONDS", "60")))
+WORKFLOW_WARNING_AFTER_SECONDS = 20000  # 5h 33m 20s after the Python job starts
 
 # --------------------------------------------------------------------------- #
 # Helpers
@@ -175,6 +177,33 @@ def send_email(subject, body):
         log("Email sent.")
     except Exception as exc:  # never let email failure hide a created instance
         log(f"Email failed: {type(exc).__name__}: {exc}")
+
+def workflow_warning_timer(stop_event):
+    """Email once before GitHub's six-hour job timeout if this run is still active."""
+    if stop_event.wait(WORKFLOW_WARNING_AFTER_SECONDS):
+        return
+
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    run_url = (
+        f"https://github.com/{repository}/actions/runs/{run_id}"
+        if repository and run_id else "GitHub → Actions → OCI A1 Sniper"
+    )
+    send_email(
+        "Action required: restart OCI A1 Sniper workflow",
+        "Your OCI A1 Sniper workflow is still running after 20,000 seconds "
+        "(5 hours, 33 minutes, 20 seconds).\n\n"
+        "GitHub Actions jobs have a 6-hour maximum runtime, so this run may be "
+        "terminated automatically soon.\n\n"
+        "Please do this now:\n"
+        "1. Open the running workflow: " + run_url + "\n"
+        "2. Open the active run and click 'Cancel workflow'.\n"
+        "3. After it is cancelled, go to Actions → OCI A1 Sniper → Run workflow "
+        "to start a fresh run.\n\n"
+        "The new run will continue trying the same 2 OCPU / 12 GB configuration. "
+        "Do not change SHAPE_CONFIGS.\n\n"
+        "This is an advance warning; the current run has not been stopped by this email.\n",
+    )
 
 
 def is_capacity_error(err):
@@ -396,6 +425,13 @@ def run():
 
 
 def main():
+    # Run the warning timer alongside the retry loop. It is cancelled on success or exit.
+    warning_stop = threading.Event()
+    warning_thread = threading.Thread(
+        target=workflow_warning_timer, args=(warning_stop,), daemon=True
+    )
+    warning_thread.start()
+
     # Never let a raw traceback reach the log: OCI errors embed OCIDs and URLs.
     try:
         run()
@@ -409,6 +445,8 @@ def main():
         fail(f"Invalid OCI config, check these secrets: {', '.join(fields) or 'unknown'}")
     except Exception as err:
         fail(f"{type(err).__name__}: {err}")
+    finally:
+        warning_stop.set()
 
 
 if __name__ == "__main__":
